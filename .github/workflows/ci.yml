@@ -31,7 +31,7 @@ jobs:
   package:
     name: macOS Intel and Apple silicon build, tests and combined installer
     needs: windows
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
         with:
