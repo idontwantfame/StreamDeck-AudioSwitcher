@@ -1,16 +1,86 @@
-name: Continuous Integration
-on: [push, pull_request]
+name: Build Audio Switcher
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PLUGIN: com.fredemmott.audiooutputswitch.sdPlugin
+
 jobs:
-  build:
-    name: Build
-    uses: ./.github/workflows/build.yml
-    secrets: inherit
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and test Windows x64
+        run: ./scripts/build-windows-msvc.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-binary
+          path: build/stage/${{ env.PLUGIN }}/sdaudioswitch.exe
+          if-no-files-found: error
+
   package:
-    name: Package
-    needs: build
-    uses: ./.github/workflows/package.yml
+    needs: windows
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build and test for Apple silicon and Intel
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 \
+            -DCOMBINED_PLUGIN=ON -DCMAKE_INSTALL_PREFIX="$PWD/stage/$PLUGIN"
+          cmake --build build --parallel 3
+          ctest --test-dir build --output-on-failure --no-tests=error -R '^device-matching$'
+          cmake --install build
+          lipo -verify_arch arm64 x86_64 "stage/$PLUGIN/sdaudioswitch"
+          codesign --force --sign - "stage/$PLUGIN/sdaudioswitch"
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-binary
+          path: stage/${{ env.PLUGIN }}
+      - name: Validate and package both platforms
+        run: |
+          mkdir dist
+          npx --yes @elgato/cli@1.10.8 pack "stage/$PLUGIN" --output dist
+          unzip -t dist/*.streamDeckPlugin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AudioSwitcher
+          path: dist/*.streamDeckPlugin
+          if-no-files-found: error
+
   release:
-    name: Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: package
-    uses: ./.github/workflows/release.yml
-    secrets: inherit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: AudioSwitcher
+          path: dist
+      - name: Publish installer on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/*.streamDeckPlugin \
+            --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" \
+            --title "Audio Switcher $GITHUB_REF_NAME" \
+            --notes "Download the .streamDeckPlugin file and double-click it to install on Windows x64 or macOS (Apple silicon and Intel). Requires Stream Deck 6.4 or later. This community build replaces the original Audio Switcher plugin. Back up your profiles first."

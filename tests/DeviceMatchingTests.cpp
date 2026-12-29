@@ -181,6 +181,40 @@ int main() {
     "usb-old",
     DeviceMatch::SavedID);
 
+  const auto old = Device("old", "Speakers", "USB Audio", NOT_PRESENT, "");
+  auto candidates = List({Device("new", "Speakers", "USB Audio", CONNECTED, "")});
+  Expect("unique exact name without hardware ID",
+         ResolveDevice(old, DeviceMatchStrategy::ID, candidates),
+         "new", DeviceMatch::ExactName);
+  for (auto state: {AudioDeviceState::DEVICE_DISABLED,
+                    AudioDeviceState::DEVICE_PRESENT_NO_CONNECTION}) {
+    candidates["old"] = old;
+    candidates["old"].state = state;
+    Expect("disabled or unplugged endpoint is not redirected",
+           ResolveDevice(old, DeviceMatchStrategy::Fuzzy, candidates),
+           "old", DeviceMatch::SavedID);
+  }
+  candidates.erase("old");
+  candidates["twin"] = Device("twin", "Speakers", "USB Audio", CONNECTED, "");
+  Expect("ambiguous exact names",
+         ResolveDevice(old, DeviceMatchStrategy::ID, candidates),
+         "", DeviceMatch::Ambiguous);
+  candidates["twin"].interfaceName = "2- USB Audio";
+  candidates["new"].interfaceName = "3- USB Audio";
+  Expect("ambiguous numbered interfaces",
+         ResolveDevice(old, DeviceMatchStrategy::Fuzzy, candidates),
+         "", DeviceMatch::Ambiguous);
+  const std::vector<std::string> order {"asus-pin2", "realtek", "", "samsung-b-pin3"};
+  if (NextConnectedDevice(order, "asus-pin2", devices) != "samsung-b-pin3"
+      || NextConnectedDevice(order, "samsung-b-pin3", devices) != "asus-pin2"
+      || NextConnectedDevice(order, "outside", devices) != "asus-pin2"
+      || NextConnectedDevice(order, "", devices) != "asus-pin2"
+      || !NextConnectedDevice({"realtek", ""}, "outside", devices).empty()
+      || !NextConnectedDevice({}, "", devices).empty()) {
+    ++gFailures;
+    std::cout << "FAIL cycle order, wrap or skip unavailable devices\n";
+  }
+
   std::cout << (gFailures ? "FAILED\n" : "ALL PASSED\n");
   return gFailures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

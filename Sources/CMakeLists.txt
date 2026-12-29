@@ -26,6 +26,6 @@ target_link_libraries(sdaudioswitch AudioDeviceLib StreamDeckSDK)
 sign_target(sdaudioswitch)
 install(TARGETS sdaudioswitch DESTINATION .)
 
-if(WIN32)
-  install(FILES "$<TARGET_PDB_FILE:sdaudioswitch>" DESTINATION .)
+if(MSVC)
+  install(FILES "$<TARGET_PDB_FILE:sdaudioswitch>" DESTINATION . OPTIONAL)
 endif()

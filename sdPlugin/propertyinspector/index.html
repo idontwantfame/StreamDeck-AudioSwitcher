@@ -99,6 +99,13 @@
       margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line);
       text-align: center; color: var(--muted); font-size: 7.5pt;
     }
+    #cycleList .entry { display:flex; gap:4px; align-items:center; margin:6px 0; }
+    #cycleList span { flex:1; overflow-wrap:anywhere; }
+    #cycleList img { width:28px; height:28px; }
+    button { background:var(--field); color:var(--fg); border:1px solid #555;
+      border-radius:4px; padding:4px 6px; cursor:pointer; }
+    button:disabled { opacity:.4; cursor:default; }
+    button:hover:enabled { border-color:var(--accent); }
   </style>
 </head>
 
@@ -146,13 +153,21 @@
             </div>
           </div>
         </div>
-        <div class="hint">Both follow a device that Windows gives a new ID, e.g. a monitor on a different port after a reboot. Fuzzy also falls back to any connected device with the same name.</div>
+        <div class="hint">Both follow a device that Windows gives a new ID, e.g. a monitor on a different port after a reboot. Exact also accepts a unique full name when hardware IDs are unavailable. Fuzzy ignores Windows number prefixes. Ambiguous matches are skipped.</div>
       </div>
     </details>
 
     <details open>
       <summary id="devicesSummary">Devices</summary>
       <div class="body">
+        <div id="cycleEditor" class="hidden">
+          <div class="row">
+            <select id="cycleChoice" aria-label="Device to add"></select>
+            <button id="addDevice" onclick="addDevice()">Add</button>
+          </div>
+          <div id="cycleList"></div>
+          <div class="hint">The key skips unavailable devices and shows the current position or your icon.</div>
+        </div>
         <details class="sub" id="deviceDetails" ontoggle="updateDeviceDetailsOpen();">
           <summary>Device details</summary>
           <div class="body">
@@ -175,6 +190,11 @@
         </div>
 
         <div class="group">
+          <div class="check windows-only">
+            <input id="verifyAudio" type="checkbox" onchange="saveSettings();" />
+            <label for="verifyAudio">Wait for audio activity</label>
+          </div>
+          <div class="hint check-hint windows-only">After Windows confirms the default, wait for audio on the new device or silence on the previous one. This can delay another press for up to 10 seconds.</div>
           <div class="check">
             <input id="hideUnavailable" type="checkbox" onchange="updateDeviceLists(); saveSettings();" />
             <label for="hideUnavailable">Hide disabled and unplugged devices</label>
@@ -198,7 +218,7 @@
   </div>
 
   <script>
-    var ws, piUUID, actionInfo, isSetAction, inputDevices, outputDevices, settings;
+    var isCycle, ws, piUUID, actionInfo, isSetAction, inputDevices, outputDevices, settings;
     var globalSettings = {};
 
     const STATE_SORT = {
@@ -240,7 +260,83 @@
       return (typeof device == 'object' && device) ? device.id : device;
     }
 
+    function renderCycle() {
+      const devices = currentDevices();
+      const choice = document.getElementById('cycleChoice');
+      const list = document.getElementById('cycleList');
+      const order = settings.cycle;
+      choice.replaceChildren();
+      list.replaceChildren();
+      for (const device of Object.values(devices)) {
+        if (order.some(entry => entry.device.id === device.id)) continue;
+        if (settings.hideUnavailable !== false && device.state !== 'connected') continue;
+        choice.add(new Option(device.displayName + STATE_SUFFIX[device.state], device.id));
+      }
+      document.getElementById('addDevice').disabled = !choice.value;
+      order.forEach((entry, index) => {
+        const row = document.createElement('div');
+        row.className = 'entry';
+        const label = document.createElement('span');
+        const device = devices[entry.device.id];
+        label.textContent = (index + 1) + '. ' + (settings.hideDeviceType && entry.device.interfaceName
+          ? entry.device.interfaceName : entry.device.displayName)
+          + (device ? STATE_SUFFIX[device.state] : ' (missing)');
+        label.title = entry.device.id;
+        row.append(label);
+        const button = (text, title, click, disabled = false) => {
+          const control = document.createElement('button');
+          Object.assign(control, { textContent: text, title, onclick: click, disabled });
+          row.append(control);
+        };
+        if (entry.icon) {
+          const preview = document.createElement('img');
+          preview.src = entry.icon;
+          row.append(preview);
+          button('Clear', 'Remove icon', () => { delete entry.icon; saveSettings(); });
+        } else {
+          button('Icon', 'Choose an icon', () => chooseIcon(entry));
+        }
+        button('↑', 'Move up', () => {
+          order.splice(index - 1, 0, order.splice(index, 1)[0]);
+          saveSettings();
+        }, index === 0);
+        button('×', 'Remove device', () => { order.splice(index, 1); saveSettings(); });
+        list.append(row);
+      });
+    }
+
+    function chooseIcon(entry) {
+      const picker = document.createElement('input');
+      picker.type = 'file';
+      picker.accept = 'image/png,image/jpeg,image/webp';
+      picker.onchange = async () => {
+        if (!picker.files.length) return;
+        try {
+          const bitmap = await createImageBitmap(picker.files[0]);
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 144;
+          const size = Math.min(bitmap.width, bitmap.height);
+          canvas.getContext('2d').drawImage(bitmap, (bitmap.width - size) / 2,
+            (bitmap.height - size) / 2, size, size, 0, 0, 144, 144);
+          bitmap.close();
+          entry.icon = canvas.toDataURL('image/png');
+          saveSettings();
+        } catch {
+          alert('Could not read this image. Choose a PNG, JPEG or WebP file.');
+        }
+      };
+      picker.click();
+    }
+
+    function addDevice() {
+      const device = currentDevices()[document.getElementById('cycleChoice').value];
+      if (!device) return;
+      settings.cycle.push({ device });
+      saveSettings();
+    }
+
     function updateDeviceLists() {
+      if (isCycle) return;
       fillDeviceList('primary');
       fillDeviceList('secondary');
     }
@@ -328,6 +424,16 @@
     }
 
     function updateDirection() {
+      if (isCycle) {
+        const previous = settings.direction === 'input' ? 'input' : 'output';
+        settings[previous + 'Cycle'] = settings.cycle;
+        const next = document.getElementById('input').checked ? 'input' : 'output';
+        settings.cycle = settings[next + 'Cycle'] || [];
+        delete settings[next + 'Cycle'];
+      } else {
+        delete settings.primary;
+        delete settings.secondary;
+      }
       updateDeviceLists();
       saveSettings();
     }
@@ -338,6 +444,8 @@
       // inspector opened; its settings are the current ones.
       if (payload.settings) settings = payload.settings;
 
+      if (isCycle && !Array.isArray(settings.cycle)) settings.cycle = [];
+      document.getElementById('verifyAudio').checked = settings.verifyAudio === true;
       const isInput = settings.direction === "input";
       document.getElementById(isInput ? 'input' : 'output').checked = true;
       const role = ["communication", "all"].includes(settings.role) ? settings.role : "default";
@@ -355,6 +463,20 @@
 
     function saveSettings() {
       const devices = currentDevices();
+      if (!devices) return;
+      settings.direction = document.getElementById('input').checked ? 'input' : 'output';
+      settings.role = document.querySelector('input[name="role"]:checked')?.value || 'default';
+      settings.matchStrategy = document.getElementById('fuzzyMatch').checked ? 'Fuzzy' : 'ID';
+      settings.hideUnavailable = document.getElementById('hideUnavailable').checked;
+      settings.hideDeviceType = document.getElementById('hideDeviceType').checked;
+
+      settings.verifyAudio = document.getElementById('verifyAudio').checked;
+      if (isCycle) {
+        renderCycle();
+        send("setSettings", settings);
+        return;
+      }
+      if (!document.getElementById('primaryDevice').value) return;
       // A configured device Windows no longer lists keeps its saved details
       // instead of being wiped.
       const deviceFor = (slot) => {
@@ -371,12 +493,6 @@
       settings.primaryLabel = labelFor('primary');
       settings.secondary = deviceFor('secondary');
       settings.secondaryLabel = labelFor('secondary');
-      settings.direction = document.getElementById('input').checked ? 'input' : 'output';
-      settings.role = document.querySelector('input[name="role"]:checked')?.value || 'default';
-      settings.matchStrategy = document.getElementById('fuzzyMatch').checked ? 'Fuzzy' : 'ID';
-      settings.hideUnavailable = document.getElementById('hideUnavailable').checked;
-      settings.hideDeviceType = document.getElementById('hideDeviceType').checked;
-
       document.getElementById('primaryDevice').title = settings.primaryLabel || '';
       document.getElementById('secondaryDevice').title = settings.secondaryLabel || '';
       renderDeviceInfo('primaryDeviceInfo', settings.primary, settings.primaryLabel);
@@ -389,7 +505,10 @@
       if (platform === 'mac') {
         for (const element of document.querySelectorAll('.windows-only')) element.classList.add('hidden');
       }
-      document.getElementById('secondaryDeviceDiv').classList.toggle('hidden', isSetAction);
+      document.getElementById('cycleEditor').classList.toggle('hidden', !isCycle);
+      document.getElementById('deviceDetails').classList.toggle('hidden', isCycle);
+      document.getElementById('primaryDevice').closest('.row').classList.toggle('hidden', isCycle);
+      document.getElementById('secondaryDeviceDiv').classList.toggle('hidden', isSetAction || isCycle);
       document.getElementById('secondaryDeviceInfoDiv').classList.toggle('hidden', isSetAction);
       document.getElementById('primaryDeviceInfoHeading').classList.toggle('hidden', isSetAction);
       document.getElementById('primaryDeviceLabel').textContent = isSetAction ? 'Device' : 'Primary';
@@ -424,6 +543,7 @@
       const info = JSON.parse(inInfo);
       const action = JSON.parse(inActionInfo);
       actionInfo = action.action;
+      isCycle = actionInfo === "com.fredemmott.audiooutputswitch.cycle";
       isSetAction = actionInfo === "com.fredemmott.audiooutputswitch.set";
       settings = (action.payload && action.payload.settings) || {};
       const version = info.plugin && info.plugin.version;

@@ -189,19 +189,19 @@ std::map<std::string, AudioDeviceInfo> GetAudioDeviceList(
     = winrt::create_instance<IMMDeviceEnumerator>(__uuidof(MMDeviceEnumerator));
 
   winrt::com_ptr<IMMDeviceCollection> devices;
-  de->EnumAudioEndpoints(
-    AudioDeviceDirectionToEDataFlow(direction),
-    DEVICE_STATEMASK_ALL,
-    devices.put());
-
-  UINT deviceCount;
-  devices->GetCount(&deviceCount);
+  UINT deviceCount {};
+  if (FAILED(de->EnumAudioEndpoints(
+        AudioDeviceDirectionToEDataFlow(direction),
+        DEVICE_STATEMASK_ALL,
+        devices.put()))
+      || !devices || FAILED(devices->GetCount(&deviceCount))) {
+    return {};
+  }
   std::map<std::string, AudioDeviceInfo> out;
 
   for (UINT i = 0; i < deviceCount; ++i) {
     winrt::com_ptr<IMMDevice> device;
-    devices->Item(i, device.put());
-    if (!device) {
+    if (FAILED(devices->Item(i, device.put())) || !device) {
       continue;
     }
     const auto id = GetDeviceID(device.get());
@@ -209,8 +209,7 @@ std::map<std::string, AudioDeviceInfo> GetAudioDeviceList(
       continue;
     }
     winrt::com_ptr<IPropertyStore> properties;
-    device->OpenPropertyStore(STGM_READ, properties.put());
-    if (!properties) {
+    if (FAILED(device->OpenPropertyStore(STGM_READ, properties.put())) || !properties) {
       continue;
     }
     ScopedPropVariant combinedName;

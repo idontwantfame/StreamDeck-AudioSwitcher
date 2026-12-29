@@ -25,6 +25,10 @@ NLOHMANN_JSON_SERIALIZE_ENUM(
   });
 
 std::vector<AudioDeviceRole> AudioDeviceRoles(ButtonRole role) {
+#ifdef __APPLE__
+  // Profiles synced from Windows may refer to a role Core Audio lacks.
+  return {AudioDeviceRole::DEFAULT};
+#else
   switch (role) {
     case ButtonRole::COMMUNICATION:
       return {AudioDeviceRole::COMMUNICATION};
@@ -34,6 +38,7 @@ std::vector<AudioDeviceRole> AudioDeviceRoles(ButtonRole role) {
     default:
       return {AudioDeviceRole::DEFAULT};
   }
+#endif
 }
 
 namespace {
@@ -56,6 +61,7 @@ void from_json(const nlohmann::json& j, ButtonSettings& bs) {
     return;
   }
 
+  bs.verifyAudio = j.value("verifyAudio", false);
   bs.direction = j.at("direction");
 
   if (j.contains("role")) {
@@ -77,6 +83,7 @@ void from_json(const nlohmann::json& j, ButtonSettings& bs) {
 
 void to_json(nlohmann::json& j, const ButtonSettings& bs) {
   j = {
+    {"verifyAudio", bs.verifyAudio},
     {"direction", bs.direction},
     {"role", bs.role},
     {"primary", bs.primaryDevice},

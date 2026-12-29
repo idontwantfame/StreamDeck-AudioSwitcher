@@ -19,10 +19,14 @@ LICENSE file.
 #include <StreamDeckSDK/ESDConnectionManager.h>
 #include <StreamDeckSDK/ESDLogger.h>
 
+#include <algorithm>
 #include <array>
-#include <thread>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 
 #ifdef _MSC_VER
+#include <windows.h>
 #include <objbase.h>
 #endif
 
@@ -33,6 +37,45 @@ using json = nlohmann::json;
 using namespace std::chrono_literals;
 
 namespace {
+void LogDiagnostic(const std::string& message) {
+#ifdef _MSC_VER
+  OutputDebugStringA((message + "\n").c_str());
+#endif
+
+  try {
+    static constexpr auto MAX_LOG_SIZE = 1024 * 1024;
+    std::filesystem::path logDir;
+#ifdef _MSC_VER
+    if (const auto appData = std::getenv("APPDATA")) {
+      logDir = std::filesystem::path(appData)
+        / "Elgato"
+        / "StreamDeck"
+        / "logs";
+    }
+#endif
+    if (logDir.empty()) {
+      logDir = std::filesystem::temp_directory_path();
+    }
+    std::filesystem::create_directories(logDir);
+
+    const auto logPath = logDir / "com.fredemmott.audiooutputswitch.log";
+    const auto rotatedPath = logDir / "com.fredemmott.audiooutputswitch.1.log";
+    if (
+      std::filesystem::exists(logPath)
+      && std::filesystem::file_size(logPath) > MAX_LOG_SIZE) {
+      std::error_code ec;
+      std::filesystem::remove(rotatedPath, ec);
+      std::filesystem::rename(logPath, rotatedPath, ec);
+    }
+    std::ofstream logFile(logPath, std::ios::app);
+    logFile << message << '\n';
+  } catch (...) {
+    // Best-effort logging only.
+  }
+}
+
+constexpr std::string_view CYCLE_ACTION_ID{
+  "com.fredemmott.audiooutputswitch.cycle"};
 constexpr std::string_view SET_ACTION_ID{
   "com.fredemmott.audiooutputswitch.set"};
 constexpr std::string_view TOGGLE_ACTION_ID{
@@ -113,6 +156,7 @@ AudioSwitcherStreamDeckPlugin::~AudioSwitcherStreamDeckPlugin() {
   // Unregister OS callbacks before members they reference go away
   mDefaultChangeCallback = {};
   mPlugEventCallback = {};
+  mSwitchWorkers.join();
 }
 
 void AudioSwitcherStreamDeckPlugin::EnsureInitialized() {
@@ -211,6 +255,10 @@ void AudioSwitcherStreamDeckPlugin::ResolveDevices(
                          const char* labelKey) {
     const auto resolved = ResolveDevice(saved, settings.matchStrategy, devices);
     resolvedID = resolved.id;
+    if (resolved.match == DeviceMatch::Ambiguous) {
+      LogDiagnostic("Ambiguous device match for " + saved.id);
+      return;
+    }
 
     const auto it = devices.find(resolved.id);
     if (it == devices.end()) {
@@ -219,7 +267,8 @@ void AudioSwitcherStreamDeckPlugin::ResolveDevices(
     const auto& current = it->second;
     // Persist when Windows moved the device to a new endpoint ID, or to
     // backfill details older versions did not save (names, container ID).
-    const bool movedEndpoint = resolved.match == DeviceMatch::SamePhysicalDevice;
+    const bool movedEndpoint = resolved.match == DeviceMatch::SamePhysicalDevice
+      || resolved.match == DeviceMatch::ExactName;
     const bool backfill = resolved.match == DeviceMatch::SavedID
       && (saved.displayName.empty()
           || (saved.containerID.empty() && !current.containerID.empty()));
@@ -239,16 +288,39 @@ void AudioSwitcherStreamDeckPlugin::ResolveDevices(
         saved.id,
         current.id);
     }
+    LogDiagnostic("Resolved device " + saved.id + " -> " + current.id);
     saved = current;
-    button.rawSettings[labelKey] = current.displayName;
+    if (labelKey) {
+      button.rawSettings[labelKey] = current.displayName;
+    }
     settingsChanged = true;
   };
 
-  resolve(settings.primaryDevice, button.primaryID, "primaryLabel");
-  resolve(settings.secondaryDevice, button.secondaryID, "secondaryLabel");
+  if (button.action == CYCLE_ACTION_ID) {
+    button.cycleIDs.clear();
+    auto entries = button.rawSettings.find("cycle");
+    if (entries != button.rawSettings.end() && entries->is_array()) {
+      for (auto& entry: *entries) {
+        auto& id = button.cycleIDs.emplace_back();
+        if (!entry.is_object() || !entry.contains("device") || !entry["device"].is_object()) {
+          continue;
+        }
+        auto saved = entry["device"].get<AudioDeviceInfo>();
+        resolve(saved, id, nullptr);
+        entry["device"] = saved;
+      }
+    }
+  } else {
+    resolve(settings.primaryDevice, button.primaryID, "primaryLabel");
+    if (button.action == TOGGLE_ACTION_ID) {
+      resolve(settings.secondaryDevice, button.secondaryID, "secondaryLabel");
+    }
+  }
 
   if (settingsChanged) {
-    button.rawSettings.update(json(settings));
+    if (button.action != CYCLE_ACTION_ID) {
+      button.rawSettings.update(json(settings));
+    }
     mConnectionManager->SetSettings(button.rawSettings, button.context);
   }
 }
@@ -268,18 +340,37 @@ void AudioSwitcherStreamDeckPlugin::UpdateState(
     return;
   }
 
-  if (button.action == SET_ACTION_ID) {
-    mConnectionManager->SetState(
-      activeDevice == button.primaryID ? 0 : 1, button.context);
+  if (button.action == CYCLE_ACTION_ID) {
+    std::string icon;
+    std::string title;
+    for (size_t i = 0; i < button.cycleIDs.size(); ++i) {
+      if (!activeDevice.empty() && button.cycleIDs[i] == activeDevice) {
+        const auto& entry = button.rawSettings.at("cycle").at(i);
+        icon = entry.value("icon", "");
+        if (icon.empty()) {
+          title = std::to_string(i + 1);
+        }
+        break;
+      }
+    }
+    mConnectionManager->SetImage(icon, button.context, kESDSDKTarget_HardwareAndSoftware);
+    mConnectionManager->SetTitle(title, button.context, kESDSDKTarget_HardwareAndSoftware);
     return;
   }
 
-  if (activeDevice == button.primaryID) {
+  if (button.action == SET_ACTION_ID) {
+    const bool active = !activeDevice.empty() && activeDevice == button.primaryID
+      && IsActiveForAllRoles(button.settings, activeDevice);
+    mConnectionManager->SetState(active ? 0 : 1, button.context);
+    return;
+  }
+
+  if (!activeDevice.empty() && activeDevice == button.primaryID) {
     mConnectionManager->SetState(0, button.context);
     return;
   }
 
-  if (activeDevice == button.secondaryID) {
+  if (!activeDevice.empty() && activeDevice == button.secondaryID) {
     mConnectionManager->SetState(1, button.context);
     return;
   }
@@ -313,10 +404,14 @@ void AudioSwitcherStreamDeckPlugin::KeyUpForAction(
   const auto activeDevice = GetActiveDevice(settings);
   // Decide from the real default device rather than the key's displayed
   // state, which may be stale.
-  const auto target
-    = (inAction == SET_ACTION_ID || activeDevice != button.primaryID)
-    ? button.primaryID
-    : button.secondaryID;
+  auto target = button.primaryID;
+  if (inAction == CYCLE_ACTION_ID) {
+    target = NextConnectedDevice(button.cycleIDs, activeDevice, devices);
+  } else if (inAction == TOGGLE_ACTION_ID && !activeDevice.empty()
+             && activeDevice == button.primaryID) {
+    target = button.secondaryID;
+  }
+  LogDiagnostic("Key " + inAction + " current=" + activeDevice + " target=" + target);
 
   ESDLog(
     "Key pressed: active '{}', target '{}'",
@@ -325,6 +420,7 @@ void AudioSwitcherStreamDeckPlugin::KeyUpForAction(
 
   if (target.empty()) {
     UpdateState(button, activeDevice);
+    mConnectionManager->ShowAlertForContext(inContext);
     return;
   }
 
@@ -334,6 +430,7 @@ void AudioSwitcherStreamDeckPlugin::KeyUpForAction(
   }
 
   if (GetAudioDeviceState(target) != AudioDeviceState::CONNECTED) {
+    LogDiagnostic("Disconnected target " + target);
     ESDLog("'{}' is not connected", DisplayName(devices, target));
     UpdateState(button, activeDevice);
     mConnectionManager->ShowAlertForContext(inContext);
@@ -355,6 +452,7 @@ void AudioSwitcherStreamDeckPlugin::StartSwitch(
     .previous = previous,
     .targetName = targetName,
     .start = Clock::now(),
+    .verifyAudio = button.settings.verifyAudio,
   };
   mConnectionManager->SetTitle(
     std::string {PROGRESS_FRAMES.front()},
@@ -363,7 +461,7 @@ void AudioSwitcherStreamDeckPlugin::StartSwitch(
 
   // Setting the default device can block for a while, e.g. while a monitor's
   // audio wakes up; keep it off the plugin thread so the key stays animated.
-  std::thread(
+  asio::post(mSwitchWorkers,
     [this,
      context = button.context,
      switchID,
@@ -381,8 +479,7 @@ void AudioSwitcherStreamDeckPlugin::StartSwitch(
           button->pending->requestDuration = duration;
         }
       });
-    })
-    .detach();
+    });
 
   ScheduleSwitchTick(button.context, switchID);
 }
@@ -439,26 +536,33 @@ void AudioSwitcherStreamDeckPlugin::OnSwitchTick(
       pending.defaultConfirmedAfter = elapsed;
     }
 
-    const auto targetPeak = GetAudioDevicePeak(pending.target);
-    if (targetPeak.has_value() && *targetPeak > SILENCE_PEAK) {
-      pending.audioArrived = true;
-    }
-    const auto previousPeak = pending.previous.empty()
-      ? result<float> {unexpect, Error::DEVICE_NOT_AVAILABLE}
-      : GetAudioDevicePeak(pending.previous);
-    if (!previousPeak.has_value() || *previousPeak <= SILENCE_PEAK) {
-      ++pending.previousQuietTicks;
+    if (!pending.verifyAudio) {
+      if (defaultSet) {
+        FinishSwitch(*button, false);
+        return;
+      }
     } else {
-      pending.previousQuietTicks = 0;
-      pending.maxPreviousPeak = std::max(pending.maxPreviousPeak, *previousPeak);
-    }
+      const auto targetPeak = GetAudioDevicePeak(pending.target);
+      if (targetPeak.has_value() && *targetPeak > SILENCE_PEAK) {
+        pending.audioArrived = true;
+      }
+      const auto previousPeak = pending.previous.empty()
+        ? result<float> {unexpect, Error::DEVICE_NOT_AVAILABLE}
+        : GetAudioDevicePeak(pending.previous);
+      if (!previousPeak.has_value() || *previousPeak <= SILENCE_PEAK) {
+        ++pending.previousQuietTicks;
+      } else {
+        pending.previousQuietTicks = 0;
+        pending.maxPreviousPeak = std::max(pending.maxPreviousPeak, *previousPeak);
+      }
 
-    // Without level meters (e.g. macOS), the reported default has to do
-    const bool audioMoved = !targetPeak.has_value() || pending.audioArrived
-      || pending.previousQuietTicks >= QUIET_TICKS_REQUIRED;
-    if (defaultSet && audioMoved) {
-      FinishSwitch(*button, false);
-      return;
+      // Without level meters (e.g. macOS), the reported default has to do
+      const bool audioMoved = !targetPeak.has_value() || pending.audioArrived
+        || pending.previousQuietTicks >= QUIET_TICKS_REQUIRED;
+      if (defaultSet && audioMoved) {
+        FinishSwitch(*button, false);
+        return;
+      }
     }
   }
 
@@ -480,11 +584,14 @@ void AudioSwitcherStreamDeckPlugin::FinishSwitch(Button& button, bool timedOut) 
   const auto defaultAfter = pending.defaultConfirmedAfter
     ? std::to_string(Milliseconds(*pending.defaultConfirmedAfter)) + "ms"
     : std::string {"never"};
-  const char* audio = pending.audioArrived ? "playing on new device"
+  const char* audio = !pending.verifyAudio ? "not checked" : pending.audioArrived ? "playing on new device"
     : pending.previousQuietTicks >= QUIET_TICKS_REQUIRED
     ? "previous device quiet"
     : "still playing on previous device";
 
+  LogDiagnostic(std::string(timedOut ? "Timeout " : "Confirmed ") + pending.target
+    + " total=" + std::to_string(total) + "ms request=" + request
+    + " default=" + defaultAfter + " audio=" + audio);
   if (timedOut) {
     ESDLog(
       "Switch to '{}' NOT confirmed after {}ms: Windows call {}, default "

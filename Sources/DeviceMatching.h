@@ -8,6 +8,7 @@
 #include <AudioDevices/AudioDevices.h>
 
 #include <map>
+#include <vector>
 #include <string>
 
 using namespace FredEmmott::Audio;
@@ -38,8 +39,9 @@ std::string FuzzifyInterfaceName(const std::string& name);
  *    endpoint on the same interface, that one (a renamed endpoint that
  *    Windows re-created with its factory name). Not for onboard audio,
  *    which shares the computer's container.
- * 3. (Fuzzy only) a connected endpoint with the same names
- * 4. the saved ID, even though it is not connected
+ * 3. a unique exact name match when hardware identity is unavailable
+ * 4. (Fuzzy only) a unique match after stripping Windows prefixes
+ * 5. the saved ID when unavailable, or no target on ambiguous matches
  *
  * `devices` must contain all endpoints for the direction, including
  * disconnected ones: Windows keeps their properties, which lets settings saved
@@ -49,6 +51,8 @@ enum class DeviceMatch {
   None,// no saved device
   SavedID,// the saved ID; check its state before using it
   SamePhysicalDevice,// safe to persist as the new saved device
+  ExactName,// unique full name match without conflicting hardware IDs
+  Ambiguous,// never choose an arbitrary endpoint
   SameName,// a guess; do not persist, could be an identical twin device
 };
 
@@ -60,4 +64,9 @@ struct ResolvedDevice {
 ResolvedDevice ResolveDevice(
   const AudioDeviceInfo& saved,
   DeviceMatchStrategy strategy,
+  const AudioDeviceList& devices);
+
+std::string NextConnectedDevice(
+  const std::vector<std::string>& order,
+  const std::string& active,
   const AudioDeviceList& devices);

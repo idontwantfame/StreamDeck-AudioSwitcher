@@ -9,11 +9,9 @@ FetchContent_Declare(
   DOWNLOAD_EXTRACT_TIMESTAMP ON
 )
 
-FetchContent_GetProperties(StreamDeckSDK)
-if(NOT streamdecksdk_POPULATED)
-  FetchContent_Populate(StreamDeckSDK)
-  add_subdirectory("${streamdecksdk_SOURCE_DIR}" "${streamdecksdk_BINARY_DIR}" EXCLUDE_FROM_ALL)
-endif()
+set(BUILD_LIB_ONLY ON)
+FetchContent_MakeAvailable(StreamDeckSDK)
+set_property(DIRECTORY "${streamdecksdk_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 
 if(APPLE)
   set(

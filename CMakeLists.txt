@@ -1,9 +1,9 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.24)
 
 # CMAKE_MSVC_RUNTIME_LIBRARY support
 cmake_policy(SET CMP0091 NEW)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-set(CMAKE_OSX_DEPLOYMENT_TARGET "10.11" CACHE STRING "Minimum MacOS version")
+set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "Minimum MacOS version")
 
 if(DEFINED ENV{GITHUB_RUN_NUMBER})
   set(DEFAULT_VERSION_BUILD $ENV{GITHUB_RUN_NUMBER})
@@ -16,8 +16,12 @@ set(VERSION_BUILD "${DEFAULT_VERSION_BUILD}" CACHE STRING "patch component of ve
 project(
   com.fredemmott.audiooutputswitch.sdPlugin
   LANGUAGES CXX
-  VERSION 3.3.0.${VERSION_BUILD}
+  VERSION 3.4.0.${VERSION_BUILD}
 )
+
+if(NOT WIN32 AND NOT APPLE)
+  message(FATAL_ERROR "Build this plugin on Windows or macOS.")
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED true)
@@ -64,3 +68,4 @@ enable_testing()
 add_subdirectory(tests)
 
 install(FILES LICENSE DESTINATION .)
+install(FILES art/fontawesome/LICENSE.txt DESTINATION . RENAME FontAwesome-LICENSE.txt)

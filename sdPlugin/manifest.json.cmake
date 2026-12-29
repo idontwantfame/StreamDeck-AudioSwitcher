@@ -1,12 +1,16 @@
 {
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.fredemmott.audiooutputswitch",
   "Actions": [
     {
       "States": [
         {
-          "Image": "toggle-primary"
+          "Image": "toggle-primary",
+          "Name": "Primary"
         },
         {
-          "Image": "toggle-secondary"
+          "Image": "toggle-secondary",
+          "Name": "Secondary"
         }
       ],
       "SupportedInMultiActions": false,
@@ -25,22 +29,39 @@
       "UUID": "com.fredemmott.audiooutputswitch.set",
       "States": [
         {
-          "Image": "set-active"
+          "Image": "set-active",
+          "Name": "Configured Device"
         },
         {
-          "Image": "set-inactive"
+          "Image": "set-inactive",
+          "Name": "Other Device"
+        }
+      ]
+    },
+    {
+      "Name": "Cycle Audio Devices",
+      "UUID": "com.fredemmott.audiooutputswitch.cycle",
+      "Icon": "action-toggle",
+      "Tooltip": "Cycle through connected devices in your chosen order.",
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "States": [
+        {
+          "Image": "toggle-primary",
+          "Name": "Current Device"
         }
       ]
     }
   ],
   "Author": "Fred Emmott",
+  "CodePath": "@PLUGIN_EXECUTABLE@",
   "CodePathMac": "sdaudioswitch",
   "CodePathWin": "sdaudioswitch.exe",
-  "Description": "Toggle or set the active audio devices.",
+  "Description": "Cycle, toggle or set the active audio devices.",
   "Name": "Audio Switcher",
   "PropertyInspectorPath": "propertyinspector/index.html",
   "Icon": "plugin",
-  "Category": "Audio Devices",
+  "Category": "Audio Switcher",
   "CategoryIcon": "category",
   "Version": "${CMAKE_PROJECT_VERSION}",
   "OS": [
@@ -55,6 +76,6 @@
   ],
   "SDKVersion": 2,
   "Software": {
-    "MinimumVersion": "4.1"
+    "MinimumVersion": "6.4"
   }
 }

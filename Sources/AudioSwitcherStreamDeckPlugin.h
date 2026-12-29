@@ -74,7 +74,7 @@ class AudioSwitcherStreamDeckPlugin : public ESDBasePlugin {
 
   /** A key press that is switching devices. The key keeps showing its old
    * state, with a progress indicator in its title, until the switch is
-   * confirmed: Windows reports the new default, and audio has actually moved
+   * confirmed: Windows reports the new default, and optionally audio has moved
    * (it plays on the new device, or the old device went quiet).
    */
   struct PendingSwitch {
@@ -87,6 +87,7 @@ class AudioSwitcherStreamDeckPlugin : public ESDBasePlugin {
     // Set once the call to set the default device returned
     std::optional<Clock::duration> requestDuration;
     std::optional<Clock::duration> defaultConfirmedAfter;
+    bool verifyAudio {};
     bool audioArrived {};
     unsigned previousQuietTicks {};
     float maxPreviousPeak {};
@@ -102,11 +103,13 @@ class AudioSwitcherStreamDeckPlugin : public ESDBasePlugin {
     // The endpoints currently representing the configured devices
     std::string primaryID;
     std::string secondaryID;
+    std::vector<std::string> cycleIDs;
     std::optional<PendingSwitch> pending;
   };
 
   std::map<std::string, Button> mButtons;
   uint64_t mNextSwitchID {};
+  asio::thread_pool mSwitchWorkers {2};
 
   // Created on the first event, once the SDK's asio context is running
   std::shared_ptr<asio::io_context> mAsioContext;

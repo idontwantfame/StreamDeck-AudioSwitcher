@@ -172,7 +172,7 @@ std::string GetDefaultAudioDeviceID(
 
   AudioObjectGetPropertyData(
     kAudioObjectSystemObject, &prop, 0, NULL, &native_id_size, &native_id);
-  return MakeDeviceID(native_id, direction).value();
+  return MakeDeviceID(native_id, direction).value_or(std::string {});
 }
 
 void SetDefaultAudioDeviceID(

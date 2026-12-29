@@ -6,6 +6,7 @@
 
 #include "DeviceMatching.h"
 
+#include <algorithm>
 #include <regex>
 #include <vector>
 
@@ -28,10 +29,6 @@ bool HaveSameInterface(const AudioDeviceInfo& a, const AudioDeviceInfo& b) {
     == FuzzifyInterfaceName(b.interfaceName);
 }
 
-bool HaveSameNames(const AudioDeviceInfo& a, const AudioDeviceInfo& b) {
-  return a.endpointName == b.endpointName && HaveSameInterface(a, b);
-}
-
 }// namespace
 
 ResolvedDevice ResolveDevice(
@@ -46,45 +43,72 @@ ResolvedDevice ResolveDevice(
   // Prefer what the OS currently knows about the saved ID: settings from older
   // versions have no container ID, and names may have been updated.
   const auto it = devices.find(saved.id);
-  if (it != devices.end() && it->second.state == AudioDeviceState::CONNECTED) {
+  if (it != devices.end() && it->second.state != AudioDeviceState::DEVICE_NOT_PRESENT) {
+    // Unplugged jacks and disabled endpoints are still known to Windows.
     return savedID;
   }
   const auto& known = (it != devices.end()) ? it->second : saved;
-  const auto& containerID
-    = known.containerID.empty() ? saved.containerID : known.containerID;
+  const auto& container = known.containerID.empty() ? saved.containerID : known.containerID;
+  if (known.interfaceName.empty() || (known.endpointName.empty() && known.displayName.empty())) {
+    return savedID;
+  }
 
-  if (!containerID.empty()) {
-    std::vector<std::string> sameInterface;
-    for (const auto& [id, device]: devices) {
-      if (
-        device.state != AudioDeviceState::CONNECTED
-        || device.containerID != containerID
-        || !HaveSameInterface(device, known)) {
-        continue;
-      }
-      if (device.endpointName == known.endpointName) {
-        return {id, DeviceMatch::SamePhysicalDevice};
-      }
-      sameInterface.push_back(id);
+  std::vector<std::string> physical, renamed, exact, fuzzy;
+  for (const auto& [id, device]: devices) {
+    if (device.state != AudioDeviceState::CONNECTED
+        || device.direction != known.direction || !HaveSameInterface(device, known)) {
+      continue;
     }
-    // A renamed endpoint comes back with its factory name when Windows
-    // re-creates it; within one physical device, a single candidate is it.
-    if (
-      sameInterface.size() == 1
-      && containerID != COMPUTER_CONTAINER_ID) {
-      return {sameInterface.front(), DeviceMatch::SameName};
+    const bool sameContainer = !container.empty() && device.containerID == container;
+    if (sameContainer && device.endpointName == known.endpointName) {
+      physical.push_back(id);
+    } else if (sameContainer && container != COMPUTER_CONTAINER_ID) {
+      renamed.push_back(id);
+    }
+    if (device.endpointName != known.endpointName) {
+      continue;
+    }
+    if ((container.empty() || device.containerID.empty())
+        && device.interfaceName == known.interfaceName
+        && !known.displayName.empty() && device.displayName == known.displayName) {
+      exact.push_back(id);
+    }
+    if (strategy == DeviceMatchStrategy::Fuzzy) {
+      fuzzy.push_back(id);
     }
   }
 
-  if (strategy == DeviceMatchStrategy::Fuzzy) {
-    for (const auto& [id, device]: devices) {
-      if (
-        device.state == AudioDeviceState::CONNECTED
-        && HaveSameNames(device, known)) {
-        return {id, DeviceMatch::SameName};
-      }
+  const auto unique = [](const auto& ids, DeviceMatch match) -> ResolvedDevice {
+    if (ids.size() != 1) {
+      return {"", DeviceMatch::Ambiguous};
+    }
+    return {ids.front(), match};
+  };
+  if (!physical.empty()) {
+    return unique(physical, DeviceMatch::SamePhysicalDevice);
+  }
+  if (!renamed.empty()) {
+    return unique(renamed, DeviceMatch::SameName);
+  }
+  if (!exact.empty()) {
+    return unique(exact, DeviceMatch::ExactName);
+  }
+  return fuzzy.empty() ? savedID : unique(fuzzy, DeviceMatch::SameName);
+}
+
+std::string NextConnectedDevice(
+  const std::vector<std::string>& order,
+  const std::string& active,
+  const AudioDeviceList& devices) {
+  auto next = active.empty() ? order.end() : std::find(order.begin(), order.end(), active);
+  for (size_t i = 0; i < order.size(); ++i) {
+    if (next == order.end() || ++next == order.end()) {
+      next = order.begin();
+    }
+    const auto it = devices.find(*next);
+    if (it != devices.end() && it->second.state == AudioDeviceState::CONNECTED) {
+      return *next;
     }
   }
-
-  return savedID;
+  return {};
 }

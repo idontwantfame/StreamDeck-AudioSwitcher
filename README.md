@@ -1,50 +1,134 @@
-## Description
+# Audio Switcher for Stream Deck
 
-StreamDeck-AudioSwitch is a C++ plugin for the Elgato StreamDeck for setting the default audio device.
+Choose an input or output device with a Stream Deck key. On Windows, select **Default**, **Communications** or **All** to change both roles together.
 
-It supports:
-- setting input or output device
-- setting default device or communication device
-- either one-button-per-device, or one button to toggle between two devices
+- **Set Audio Device** selects one device. With All selected, the key shows active only when both roles match.
+- **Toggle Audio Device** switches between two devices based on the current system default.
+- **Cycle Audio Devices** steps through an ordered list and skips unavailable devices. Select a device and click **Add**. Use **↑** to reorder the list, **×** to remove a device and **Icon** to assign a PNG, JPEG or WebP image. The key shows the current device's position when it has no icon. Input and output lists are saved separately.
 
-For example, this can be useful to switch between headphones and speakers if they are on different sound cards (e.g. USB speakers or USB headphones).
+## Installation
 
-# Video Demo
+Open this repository's **Releases** page and download the file ending in `.streamDeckPlugin` from the latest release. Double-click the file and follow Stream Deck's prompts. The source archives do not contain the installer.
 
-[![YouTube Demo Video](https://img.youtube.com/vi/Y5avo5WrwwM/0.jpg)](https://www.youtube.com/watch?v=Y5avo5WrwwM)
+The combined release targets Stream Deck 6.4 or later on Windows 10+ x64 and macOS 13.3+ (Intel and Apple silicon). These community builds lack publisher signing and Apple notarization. **Back up your Stream Deck profiles before installing.** This fork retains the original plugin and action UUIDs, so it upgrades an existing Audio Switcher installation in place.
 
-# Installation
+## Device recovery
 
-Download the `com.fredemmott.audiooutputswitch.streamDeckPlugin` file from [the releases page](https://github.com/fredemmott/StreamDeck-AudioOutputSwitcher/releases), and double-click it.
+After a reconnect, reboot or wake, Audio Switcher checks the saved endpoint ID and then the physical device's Windows container ID. When hardware identity is unavailable, a unique full name match can update the saved ID. **Fuzzy** also tries names without Windows numbering prefixes. These looser matches are temporary. Disabled or unplugged endpoints stay assigned. If multiple devices match equally well, select the intended one in the inspector.
 
-# Notes
+By default a switch completes once the system reports the new default. **Wait for audio activity** additionally checks Windows audio levels. While confirmation is pending, the key ignores further presses for up to ten seconds.
 
-This uses undocumented and unsupported Windows APIs. These have apparently worked since Windows 7, but they
-might stop working at any time or have unexpected side effects.
+The diagnostic log is `com.fredemmott.audiooutputswitch.log` in `%APPDATA%\Elgato\StreamDeck\logs` on Windows and the temporary directory on macOS. It records device IDs and switch timings and keeps one rotated copy at approximately 1 MiB. See [troubleshooting](TROUBLESHOOTING.md).
 
+## GitHub builds and releases
 
-# FAQ
+The [build workflow](.github/workflows/ci.yml) runs on pushes, pull requests and manual runs. Enable Actions in your fork and use **Actions → Build Audio Switcher → Run workflow** for a test build. Download the **AudioSwitcher** artifact and extract its ZIP to get the installer.
 
-## Changing both 'communication' and 'default'
+For a public release, set the three-part version in `CMakeLists.txt`, then push a matching tag such as `v3.4.0`. GitHub supplies the fourth version component from the workflow run number. After both builds, tests and Elgato packaging pass, the workflow publishes the installer directly on GitHub Releases. Tags containing a hyphen produce prereleases. Only the release job requests write access.
 
-Use a multi-action switch, not a normal multi-action:
+Local packages contain only the platform where they were built.
 
-![image](https://user-images.githubusercontent.com/360927/206601016-e8785e16-edf9-4c6e-8829-1c54b9acaeaa.png)
+# Build From Source
 
-## MacOS: "Sound effects" aren't changing, or are changing when I don't want them to
+## Prerequisites
 
-This is a MacOS bug that only Apple can fix.
+- Build host OS: Windows or macOS (`Linux/WSL` is not supported for this plugin build)
+- CMake 3.24+
+- A C++20 compiler/toolchain
+- `git`
 
-# Getting Help
+AudioDeviceLib is included in `third_party/`. CMake downloads the Stream Deck C++ SDK and its dependencies on the first build.
 
-Check [the troubleshooting guide](TROUBLESHOOTING.md) guide. I make this for my own use, and share in the hope that others find it useful - I am unable to offer support, or to act on bug reports or feature requests. Do not contact me for help via any means, including GitHub, Discord, Twitter, Reddit, or email. This software is used by many, and I do generally fix it when something changes to break it, but I do not guarantee this, and I'm not able to help with anyone's specific issues.
+## Supported Toolchains
 
-If 'fuzzy matching' is required - or not functioning properly for you - ask your device manufacturer to fix their device/drivers to not change device IDs; Microsoft requires that these do not change.
+- Windows: MSVC (Visual Studio 2022 Build Tools or newer) + CMake + Ninja
+- macOS: Apple Clang + CMake (+ `make` for the provided Makefile)
 
-# Thanks
+MinGW/MSYS2 is currently not supported for this project due to dependency/toolchain incompatibilities.
 
-- Thanks to "EreTIk" for finding/documenting the COM interface.
-- Thanks to "LordValgor" for the idea of making this plugin.
+## Windows (PowerShell, No Visual Studio IDE)
+
+Install required tools:
+
+```powershell
+winget install --id Git.Git -e
+winget install --id Kitware.CMake -e
+winget install --id Ninja-build.Ninja -e
+winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.Windows11SDK.22621 --includeRecommended"
+```
+
+Build and package (from a regular PowerShell):
+
+```powershell
+cd <repo>
+powershell -ExecutionPolicy Bypass -File scripts\build-windows-msvc.ps1 -Configuration Release
+```
+
+The script auto-initializes MSVC build tools and prefers native Windows `cmake.exe` (not MSYS2 CMake) if both are installed.
+
+If Stream Deck says the plugin is already installed, build with a higher `VersionBuild` value:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-windows-msvc.ps1 -Configuration Release -VersionBuild 42
+```
+
+Package output:
+
+- `dist\com.fredemmott.audiooutputswitch.streamDeckPlugin`
+
+Install by double-clicking the generated `.streamDeckPlugin` file.
+
+## macOS Quick Start (Makefile)
+
+```bash
+make test package
+```
+
+This will:
+
+- configure CMake in `build/`
+- build the plugin binary
+- stage install files under `build/stage/com.fredemmott.audiooutputswitch.sdPlugin`
+- create `dist/com.fredemmott.audiooutputswitch.streamDeckPlugin`
+
+## Common Build Commands
+
+```bash
+# configure + build only
+make build
+
+# create install tree only (no zip package)
+make install
+
+# debug build
+make package BUILD_TYPE=Debug
+
+# choose generator explicitly
+make package GENERATOR=Ninja
+```
+
+If CMake reports a path mismatch in `build/_deps/*` (for example after copying the repo between machines/OSes), delete the build tree and reconfigure:
+
+```bash
+make clean
+make test package
+```
+
+## Manual CMake Flow (without Makefile)
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/build/stage/com.fredemmott.audiooutputswitch.sdPlugin"
+cmake --build build --config Release
+cmake --install build --config Release
+cmake -E make_directory dist
+cmake -E chdir build/stage cmake -E tar cf "$PWD/dist/com.fredemmott.audiooutputswitch.streamDeckPlugin" --format=zip com.fredemmott.audiooutputswitch.sdPlugin
+```
+
+## Credits
+
+Based on [Fred Emmott's Audio Switcher](https://github.com/fredemmott/StreamDeck-AudioSwitcher) and [Medivis 3.3.0](https://github.com/Medivis/StreamDeck-AudioSwitcher/commit/b57a23e). Windows enumeration checks draw on [gomeng-dev's reliability fixes](https://github.com/gomeng-dev/StreamDeck-AudioSwitcher/commit/656e69e). Thanks to EreTIk for documenting the COM interface and LordValgor for the original plugin idea.
+
+Windows switching relies on undocumented APIs and may be affected by OS changes.
 
 # License
 

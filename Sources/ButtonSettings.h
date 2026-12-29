@@ -27,6 +27,7 @@ std::vector<AudioDeviceRole> AudioDeviceRoles(ButtonRole);
 struct ButtonSettings {
   AudioDeviceDirection direction = AudioDeviceDirection::INPUT;
   ButtonRole role = ButtonRole::DEFAULT;
+  bool verifyAudio = false;
   AudioDeviceInfo primaryDevice;
   AudioDeviceInfo secondaryDevice;
   DeviceMatchStrategy matchStrategy = DeviceMatchStrategy::ID;
