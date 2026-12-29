@@ -99,6 +99,11 @@
       margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line);
       text-align: center; color: var(--muted); font-size: 7.5pt;
     }
+    .entryOptions { display:grid; gap:4px; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); margin-bottom:10px; }
+    .entryOptions input { min-width:0; background:var(--field); color:var(--fg);
+      border:1px solid var(--line); border-radius:4px; padding:4px; }
+    #sharedIcons select, #cycleChoice { min-width:0; flex:1; }
+    #sharedIcons img { width:28px; height:28px; }
     #cycleList .entry { display:flex; gap:4px; align-items:center; margin:6px 0; }
     #cycleList span { flex:1; overflow-wrap:anywhere; }
     #cycleList img { width:28px; height:28px; }
@@ -160,6 +165,14 @@
     <details open>
       <summary id="devicesSummary">Devices</summary>
       <div class="body">
+        <div id="volumeOptions" class="hidden">
+          <div class="row">
+            <label for="volumeStep">Volume step</label>
+            <input id="volumeStep" type="range" min="1" max="10" value="5" onchange="saveSettings();" />
+            <output id="stepValue">5%</output>
+          </div>
+          <p>Turn to adjust volume. Press to mute. Tap the screen, turn to select a device, then tap or press to switch.</p>
+        </div>
         <div id="cycleEditor" class="hidden">
           <div class="row">
             <select id="cycleChoice" aria-label="Device to add"></select>
@@ -190,6 +203,10 @@
         </div>
 
         <div class="group">
+          <div class="check hidden" id="portOptions">
+            <input id="cyclePorts" type="checkbox" onchange="saveSettings();" />
+            <label for="cyclePorts">Cycle ports when already active</label>
+          </div>
           <div class="check windows-only">
             <input id="verifyAudio" type="checkbox" onchange="saveSettings();" />
             <label for="verifyAudio">Wait for audio activity</label>
@@ -209,6 +226,18 @@
       </div>
     </details>
 
+    <details id="sharedIcons">
+      <summary>Shared device icons</summary>
+      <div class="body">
+        <div class="row">
+          <select id="iconChoice" aria-label="Device for shared icon" onchange="showIcon()"></select>
+          <img id="iconPreview" class="hidden" alt="Icon" />
+          <button onclick="editSharedIcon()">Choose</button>
+          <button onclick="setSharedIcon(document.getElementById('iconChoice').value, null)">Clear</button>
+        </div>
+        <div class="hint">Applies to this device on all keys and dials. Icons chosen on a cycle key override the shared icon.</div>
+      </div>
+    </details>
     <div class="check help-toggle">
       <input id="showHelp" type="checkbox" onchange="updateShowHelp();" />
       <label for="showHelp">Show help text</label>
@@ -218,7 +247,7 @@
   </div>
 
   <script>
-    var isCycle, ws, piUUID, actionInfo, isSetAction, inputDevices, outputDevices, settings;
+    var isDial, isCycle, ws, piUUID, actionInfo, isSetAction, inputDevices, outputDevices, settings;
     var globalSettings = {};
 
     const STATE_SORT = {
@@ -302,10 +331,66 @@
         }, index === 0);
         button('×', 'Remove device', () => { order.splice(index, 1); saveSettings(); });
         list.append(row);
+        const options = document.createElement('div');
+        options.className = 'entryOptions';
+        const title = document.createElement('input');
+        title.placeholder = 'Key title';
+        title.setAttribute('aria-label', 'Key title for ' + entry.device.displayName);
+        title.value = entry.title || '';
+        title.maxLength = 40;
+        title.onchange = () => {
+          entry.title = title.value.trim();
+          send("setSettings", settings);
+        };
+        options.append(title);
+        if (settings.direction === 'output') {
+          const mic = document.createElement('select');
+          mic.setAttribute('aria-label', 'Microphone for ' + entry.device.displayName);
+          mic.add(new Option('Keep current mic', ''));
+          for (const input of Object.values(inputDevices)) {
+            if (input.state === 'connected' || input.id === entry.input?.id) {
+              mic.add(new Option(input.displayName + STATE_SUFFIX[input.state], input.id));
+            }
+          }
+          if (entry.input && !inputDevices[entry.input.id]) {
+            mic.add(new Option(entry.input.displayName + ' (missing)', entry.input.id));
+          }
+          mic.value = entry.input?.id || '';
+          mic.onchange = () => {
+            if (mic.value) entry.input = inputDevices[mic.value] || entry.input;
+            else delete entry.input;
+            send("setSettings", settings);
+          };
+          options.append(mic);
+        }
+        list.append(options);
       });
     }
 
-    function chooseIcon(entry) {
+    function showIcon() {
+      const preview = document.getElementById('iconPreview');
+      const id = document.getElementById('iconChoice').value;
+      const icon = globalSettings.deviceIcons?.[id];
+      preview.classList.toggle('hidden', !icon);
+      if (icon) preview.src = icon;
+      else preview.removeAttribute('src');
+    }
+
+    function setSharedIcon(id, icon) {
+      if (!id) return;
+      globalSettings.deviceIcons ||= {};
+      if (icon) globalSettings.deviceIcons[id] = icon;
+      else delete globalSettings.deviceIcons[id];
+      send("setGlobalSettings", globalSettings);
+      showIcon();
+    }
+
+    function editSharedIcon() {
+      const id = document.getElementById('iconChoice').value;
+      if (id) chooseIcon(null, id);
+    }
+
+    function chooseIcon(entry, sharedId) {
       const picker = document.createElement('input');
       picker.type = 'file';
       picker.accept = 'image/png,image/jpeg,image/webp';
@@ -319,7 +404,9 @@
           canvas.getContext('2d').drawImage(bitmap, (bitmap.width - size) / 2,
             (bitmap.height - size) / 2, size, size, 0, 0, 144, 144);
           bitmap.close();
-          entry.icon = canvas.toDataURL('image/png');
+          const png = canvas.toDataURL('image/png');
+          if (sharedId) return setSharedIcon(sharedId, png);
+          entry.icon = png;
           saveSettings();
         } catch {
           alert('Could not read this image. Choose a PNG, JPEG or WebP file.');
@@ -336,7 +423,17 @@
     }
 
     function updateDeviceLists() {
-      if (isCycle) return;
+      const icons = document.getElementById('iconChoice');
+      const previous = icons.value;
+      icons.replaceChildren();
+      for (const device of Object.values(currentDevices())) {
+        if (device.state === 'connected' || globalSettings.deviceIcons?.[device.id]) {
+          icons.add(new Option(device.displayName, device.id));
+        }
+      }
+      if (currentDevices()[previous]) icons.value = previous;
+      showIcon();
+      if (isCycle || isDial) return;
       fillDeviceList('primary');
       fillDeviceList('secondary');
     }
@@ -345,6 +442,9 @@
       const selector = document.getElementById(`${slot}Device`);
       const devices = currentDevices();
       const selectedId = savedId(slot);
+      const liveId = settings.matchStrategy === 'Fuzzy' ? liveIds[slot] : null;
+      const previewId = liveId && devices[liveId] && devices[selectedId]?.state !== 'connected'
+        ? liveId : selectedId;
       const savedIds = [savedId('primary'), savedId('secondary')];
       const hideUnavailable = document.getElementById('hideUnavailable').checked;
       const hideDeviceType = document.getElementById('hideDeviceType').checked;
@@ -358,6 +458,7 @@
       });
 
       for (const id of sortedIds) {
+        if (id === selectedId && previewId !== selectedId) continue;
         const device = devices[id];
         const available = device.state === "connected"
           || (!hideUnavailable && device.state === "device_present_no_connection");
@@ -368,18 +469,19 @@
         const option = document.createElement("option");
         option.value = id;
         option.label = stripNumberPrefix(name) + STATE_SUFFIX[device.state];
-        option.selected = id === selectedId;
+        option.selected = id === previewId;
         selector.appendChild(option);
       }
 
       // A configured device Windows no longer knows at all, labelled as saved
       for (const other of ['primary', 'secondary']) {
         const id = savedId(other);
+        if (id === selectedId && previewId !== selectedId) continue;
         if (!id || selector.querySelector(`option[value="${CSS.escape(id)}"]`)) continue;
         const option = document.createElement("option");
         option.value = id;
         option.label = settings[`${other}Label`] || id;
-        option.selected = id === selectedId;
+        option.selected = id === previewId;
         selector.appendChild(option);
       }
     }
@@ -423,7 +525,9 @@
       card.appendChild(list);
     }
 
+    let liveIds = {};
     function updateDirection() {
+      liveIds = {};
       if (isCycle) {
         const previous = settings.direction === 'input' ? 'input' : 'output';
         settings[previous + 'Cycle'] = settings.cycle;
@@ -443,6 +547,9 @@
       // The plugin may have moved a device to a new endpoint ID since this
       // inspector opened; its settings are the current ones.
       if (payload.settings) settings = payload.settings;
+      liveIds = payload.resolved || {};
+      document.getElementById('volumeStep').value = settings.volumeStep || 5;
+      document.getElementById('cyclePorts').checked = settings.cyclePorts === true;
 
       if (isCycle && !Array.isArray(settings.cycle)) settings.cycle = [];
       document.getElementById('verifyAudio').checked = settings.verifyAudio === true;
@@ -458,10 +565,10 @@
       outputDevices = payload.outputDevices;
       updateDeviceLists();
       document.getElementById('mainWrapper').classList.remove('hidden');
-      saveSettings();
+      saveSettings(!settings.direction);
     }
 
-    function saveSettings() {
+    function saveSettings(persist = true) {
       const devices = currentDevices();
       if (!devices) return;
       settings.direction = document.getElementById('input').checked ? 'input' : 'output';
@@ -471,16 +578,21 @@
       settings.hideDeviceType = document.getElementById('hideDeviceType').checked;
 
       settings.verifyAudio = document.getElementById('verifyAudio').checked;
-      if (isCycle) {
-        renderCycle();
-        send("setSettings", settings);
+      if (isDial || isCycle) {
+        if (isDial) {
+          settings.volumeStep = Number(document.getElementById('volumeStep').value);
+          document.getElementById('stepValue').value = settings.volumeStep + '%';
+        } else renderCycle();
+        if (persist) send("setSettings", settings);
         return;
       }
       if (!document.getElementById('primaryDevice').value) return;
+      if (isSetAction) settings.cyclePorts = document.getElementById('cyclePorts').checked;
       // A configured device Windows no longer lists keeps its saved details
       // instead of being wiped.
       const deviceFor = (slot) => {
         const id = document.getElementById(`${slot}Device`).value;
+        if (id && id === liveIds[slot] && id !== savedId(slot)) return settings[slot];
         if (devices[id]) return devices[id];
         return id && id === savedId(slot) ? settings[slot] : undefined;
       };
@@ -489,26 +601,33 @@
         return select.selectedOptions[0]?.label;
       };
 
-      settings.primary = deviceFor('primary');
-      settings.primaryLabel = labelFor('primary');
-      settings.secondary = deviceFor('secondary');
-      settings.secondaryLabel = labelFor('secondary');
+      if (persist) {
+        settings.primary = deviceFor('primary');
+        settings.primaryLabel = labelFor('primary');
+        if (!isSetAction) {
+          settings.secondary = deviceFor('secondary');
+          settings.secondaryLabel = labelFor('secondary');
+        }
+      }
       document.getElementById('primaryDevice').title = settings.primaryLabel || '';
       document.getElementById('secondaryDevice').title = settings.secondaryLabel || '';
       renderDeviceInfo('primaryDeviceInfo', settings.primary, settings.primaryLabel);
       renderDeviceInfo('secondaryDeviceInfo', settings.secondary, settings.secondaryLabel);
-      send("setSettings", settings);
+      if (persist) send("setSettings", settings);
     }
 
     function setupForAction(platform) {
       document.body.classList.add(`platform-${platform}`);
-      if (platform === 'mac') {
+      document.getElementById('volumeOptions').classList.toggle('hidden', !isDial);
+      document.getElementById('portOptions').classList.toggle('hidden', platform !== 'linux' || !isSetAction);
+      document.getElementById('sharedIcons').classList.toggle('hidden', platform === 'linux');
+      if (platform !== 'windows') {
         for (const element of document.querySelectorAll('.windows-only')) element.classList.add('hidden');
       }
       document.getElementById('cycleEditor').classList.toggle('hidden', !isCycle);
-      document.getElementById('deviceDetails').classList.toggle('hidden', isCycle);
-      document.getElementById('primaryDevice').closest('.row').classList.toggle('hidden', isCycle);
-      document.getElementById('secondaryDeviceDiv').classList.toggle('hidden', isSetAction || isCycle);
+      document.getElementById('deviceDetails').classList.toggle('hidden', isCycle || isDial);
+      document.getElementById('primaryDevice').closest('.row').classList.toggle('hidden', isCycle || isDial);
+      document.getElementById('secondaryDeviceDiv').classList.toggle('hidden', isSetAction || isCycle || isDial);
       document.getElementById('secondaryDeviceInfoDiv').classList.toggle('hidden', isSetAction);
       document.getElementById('primaryDeviceInfoHeading').classList.toggle('hidden', isSetAction);
       document.getElementById('primaryDeviceLabel').textContent = isSetAction ? 'Device' : 'Primary';
@@ -517,6 +636,7 @@
 
     function receivedGlobalSettings(payload) {
       globalSettings = (payload && payload.settings) || {};
+      showIcon();
       const showHelp = globalSettings.showHelp === true;
       document.getElementById('showHelp').checked = showHelp;
       document.body.classList.toggle('show-help', showHelp);
@@ -543,6 +663,7 @@
       const info = JSON.parse(inInfo);
       const action = JSON.parse(inActionInfo);
       actionInfo = action.action;
+      isDial = actionInfo === "com.fredemmott.audiooutputswitch.volume";
       isCycle = actionInfo === "com.fredemmott.audiooutputswitch.cycle";
       isSetAction = actionInfo === "com.fredemmott.audiooutputswitch.set";
       settings = (action.payload && action.payload.settings) || {};

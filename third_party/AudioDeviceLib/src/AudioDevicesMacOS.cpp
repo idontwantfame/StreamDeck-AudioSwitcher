@@ -656,11 +656,31 @@ result<VolumeRange> GetDeviceVolumeRange(const std::string&) {
 }
 
 result<Volume> GetDeviceVolume(const std::string& deviceID) {
-  return {unexpect, Error::OPERATION_UNSUPPORTED};
+  const auto parsed = ParseDeviceID(deviceID);
+  if (!parsed) return {unexpect, parsed.error()};
+  const auto [id, direction] = *parsed;
+  const auto scalar = GetAudioObjectProperty<Float32>(id, {
+    kAudioDevicePropertyVolumeScalar,
+    direction == AudioDeviceDirection::INPUT ? kAudioDevicePropertyScopeInput
+                                             : kAudioDevicePropertyScopeOutput,
+    kAudioObjectPropertyElementMain});
+  if (!scalar.has_value()) return {unexpect, scalar.error()};
+  return Volume {.isMuted = IsAudioDeviceMuted(deviceID).value_or(false),
+                 .volumeScalar = *scalar};
 }
 
-result<void> SetDeviceVolumeScalar(const std::string& deviceID, float) {
-  return {unexpect, Error::OPERATION_UNSUPPORTED};
+result<void> SetDeviceVolumeScalar(const std::string& deviceID, float value) {
+  const auto parsed = ParseDeviceID(deviceID);
+  if (!parsed) return {unexpect, parsed.error()};
+  const auto [id, direction] = *parsed;
+  AudioObjectPropertyAddress prop {
+    kAudioDevicePropertyVolumeScalar,
+    direction == AudioDeviceDirection::INPUT ? kAudioDevicePropertyScopeInput
+                                             : kAudioDevicePropertyScopeOutput,
+    kAudioObjectPropertyElementMain};
+  const auto status = AudioObjectSetPropertyData(id, &prop, 0, nullptr, sizeof(value), &value);
+  if (status != noErr) return {unexpect, ErrorFromOSStatus(status)};
+  return {};
 }
 
 result<void> SetDeviceVolumeDecibels(const std::string& deviceID, float) {

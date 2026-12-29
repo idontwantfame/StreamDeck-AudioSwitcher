@@ -51,6 +51,30 @@
           "Name": "Current Device"
         }
       ]
+    },
+    {
+      "Name": "Audio Device Volume",
+      "UUID": "com.fredemmott.audiooutputswitch.volume",
+      "Controllers": [
+        "Encoder"
+      ],
+      "Icon": "action-toggle",
+      "SupportedInMultiActions": false,
+      "Tooltip": "Turn for volume, press to mute, tap to choose a device.",
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Volume or select device",
+          "Push": "Mute or confirm",
+          "Touch": "Pick or confirm a device"
+        }
+      },
+      "States": [
+        {
+          "Image": "toggle-secondary",
+          "Name": "Volume"
+        }
+      ]
     }
   ],
   "Author": "Fred Emmott",

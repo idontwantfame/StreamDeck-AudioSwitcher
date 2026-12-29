@@ -126,8 +126,13 @@ std::string GetActiveDevice(const ButtonSettings& settings) {
 // Whether `deviceID` is the default for every role the button sets
 bool IsActiveForAllRoles(
   const ButtonSettings& settings,
-  const std::string& deviceID) {
+  const std::string& deviceID,
+  const std::string& pairedInput = {}) {
   for (const auto role: AudioDeviceRoles(settings.role)) {
+    if (!pairedInput.empty()
+        && GetDefaultAudioDeviceID(AudioDeviceDirection::INPUT, role) != pairedInput) {
+      return false;
+    }
     if (GetDefaultAudioDeviceID(settings.direction, role) != deviceID) {
       return false;
     }
@@ -164,6 +169,7 @@ void AudioSwitcherStreamDeckPlugin::EnsureInitialized() {
     return;
   }
   mAsioContext = mConnectionManager->GetAsioContext();
+  mConnectionManager->GetGlobalSettings();
   mRefreshTimer = std::make_unique<asio::steady_timer>(*mAsioContext);
 
   mDefaultChangeCallback = AddDefaultAudioDeviceChangeCallback(
@@ -296,6 +302,11 @@ void AudioSwitcherStreamDeckPlugin::ResolveDevices(
     settingsChanged = true;
   };
 
+  if (button.IsDial()) {
+    button.dialDevices = devices;
+    ScheduleDialRefresh();
+    return;
+  }
   if (button.action == CYCLE_ACTION_ID) {
     button.cycleIDs.clear();
     auto entries = button.rawSettings.find("cycle");
@@ -340,14 +351,20 @@ void AudioSwitcherStreamDeckPlugin::UpdateState(
     return;
   }
 
+  if (button.IsDial()) {
+    DisplayDial(button, activeDevice);
+    return;
+  }
+
   if (button.action == CYCLE_ACTION_ID) {
     std::string icon;
     std::string title;
     for (size_t i = 0; i < button.cycleIDs.size(); ++i) {
       if (!activeDevice.empty() && button.cycleIDs[i] == activeDevice) {
         const auto& entry = button.rawSettings.at("cycle").at(i);
-        icon = entry.value("icon", "");
-        if (icon.empty()) {
+        icon = entry.value("icon", DeviceIcon(activeDevice));
+        title = entry.value("title", "");
+        if (icon.empty() && title.empty()) {
           title = std::to_string(i + 1);
         }
         break;
@@ -358,6 +375,16 @@ void AudioSwitcherStreamDeckPlugin::UpdateState(
     return;
   }
 
+  const auto setIcon = [&](const std::string& id, int state) {
+    if (!id.empty()) {
+      mConnectionManager->SetImage(DeviceIcon(id), button.context,
+        kESDSDKTarget_HardwareAndSoftware, state);
+    }
+  };
+  setIcon(button.primaryID, 0);
+  if (button.action == TOGGLE_ACTION_ID) {
+    setIcon(button.secondaryID, 1);
+  }
   if (button.action == SET_ACTION_ID) {
     const bool active = !activeDevice.empty() && activeDevice == button.primaryID
       && IsActiveForAllRoles(button.settings, activeDevice);
@@ -405,6 +432,7 @@ void AudioSwitcherStreamDeckPlugin::KeyUpForAction(
   // Decide from the real default device rather than the key's displayed
   // state, which may be stale.
   auto target = button.primaryID;
+  if (button.IsDial()) return;
   if (inAction == CYCLE_ACTION_ID) {
     target = NextConnectedDevice(button.cycleIDs, activeDevice, devices);
   } else if (inAction == TOGGLE_ACTION_ID && !activeDevice.empty()
@@ -424,7 +452,24 @@ void AudioSwitcherStreamDeckPlugin::KeyUpForAction(
     return;
   }
 
-  if (IsActiveForAllRoles(settings, target)) {
+  std::string pairedInput;
+  if (inAction == CYCLE_ACTION_ID && settings.direction == AudioDeviceDirection::OUTPUT) {
+    auto index = std::find(button.cycleIDs.begin(), button.cycleIDs.end(), target);
+    if (index == button.cycleIDs.end()) {
+      return;
+    }
+    const auto& entry = button.rawSettings.at("cycle").at(index - button.cycleIDs.begin());
+    if (entry.contains("input") && entry.at("input").is_object()) {
+      const auto inputs = GetAudioDeviceList(AudioDeviceDirection::INPUT);
+      pairedInput = ResolveDevice(entry.at("input").get<AudioDeviceInfo>(),
+        settings.matchStrategy, inputs).id;
+      if (!inputs.contains(pairedInput) || inputs.at(pairedInput).state != AudioDeviceState::CONNECTED) {
+        mConnectionManager->ShowAlertForContext(inContext);
+        return;
+      }
+    }
+  }
+  if (pairedInput.empty() && IsActiveForAllRoles(settings, target)) {
     UpdateState(button, activeDevice);
     return;
   }
@@ -437,19 +482,21 @@ void AudioSwitcherStreamDeckPlugin::KeyUpForAction(
     return;
   }
 
-  StartSwitch(button, target, activeDevice, DisplayName(devices, target));
+  StartSwitch(button, target, activeDevice, DisplayName(devices, target), pairedInput);
 }
 
 void AudioSwitcherStreamDeckPlugin::StartSwitch(
   Button& button,
   const std::string& target,
   const std::string& previous,
-  const std::string& targetName) {
+  const std::string& targetName,
+  const std::string& pairedInput) {
   const auto switchID = ++mNextSwitchID;
   button.pending = PendingSwitch {
     .id = switchID,
     .target = target,
     .previous = previous,
+    .pairedInput = pairedInput,
     .targetName = targetName,
     .start = Clock::now(),
     .verifyAudio = button.settings.verifyAudio,
@@ -467,11 +514,14 @@ void AudioSwitcherStreamDeckPlugin::StartSwitch(
      switchID,
      direction = button.settings.direction,
      roles = AudioDeviceRoles(button.settings.role),
-     target]() {
+     pairedInput, target]() {
       ScopedCOM com;
       const auto start = Clock::now();
       for (const auto role: roles) {
         SetDefaultAudioDeviceID(direction, role, target);
+        if (!pairedInput.empty()) {
+          SetDefaultAudioDeviceID(AudioDeviceDirection::INPUT, role, pairedInput);
+        }
       }
       const auto duration = Clock::now() - start;
       PostToPluginThread([this, context, switchID, duration]() {
@@ -531,7 +581,7 @@ void AudioSwitcherStreamDeckPlugin::OnSwitchTick(
   }
 
   if (pending.requestDuration) {
-    const bool defaultSet = IsActiveForAllRoles(button->settings, pending.target);
+    const bool defaultSet = IsActiveForAllRoles(button->settings, pending.target, pending.pairedInput);
     if (defaultSet && !pending.defaultConfirmedAfter) {
       pending.defaultConfirmedAfter = elapsed;
     }
@@ -617,7 +667,7 @@ void AudioSwitcherStreamDeckPlugin::FinishSwitch(Button& button, bool timedOut) 
     "", button.context, kESDSDKTarget_HardwareAndSoftware);
   const auto active = GetActiveDevice(button.settings);
   UpdateState(button, active);
-  if (!IsActiveForAllRoles(button.settings, pending.target)) {
+  if (!IsActiveForAllRoles(button.settings, pending.target, pending.pairedInput)) {
     mConnectionManager->ShowAlertForContext(button.context);
   }
 }
@@ -680,6 +730,8 @@ void AudioSwitcherStreamDeckPlugin::SendToPlugin(
       it != mButtons.end() && it->second.rawSettings.contains("direction")) {
     ResolveDevices(it->second);
     response["settings"] = it->second.rawSettings;
+    response["resolved"] = {{"primary", it->second.primaryID},
+                            {"secondary", it->second.secondaryID}};
   }
   mConnectionManager->SendToPropertyInspector(inAction, inContext, response);
 }

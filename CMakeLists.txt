@@ -16,7 +16,7 @@ set(VERSION_BUILD "${DEFAULT_VERSION_BUILD}" CACHE STRING "patch component of ve
 project(
   com.fredemmott.audiooutputswitch.sdPlugin
   LANGUAGES CXX
-  VERSION 3.4.0.${VERSION_BUILD}
+  VERSION 3.5.0.${VERSION_BUILD}
 )
 
 if(NOT WIN32 AND NOT APPLE)

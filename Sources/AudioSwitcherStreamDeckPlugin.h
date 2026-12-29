@@ -68,6 +68,10 @@ class AudioSwitcherStreamDeckPlugin : public ESDBasePlugin {
     const std::string& inDeviceID) override;
 
   void SystemDidWakeUp() override;
+  void DialRotateForAction(const std::string&, const std::string&, const json&, const std::string&) override;
+  void DialDownForAction(const std::string&, const std::string&, const json&, const std::string&) override;
+  void TouchTapForAction(const std::string&, const std::string&, const json&, const std::string&) override;
+  void DidReceiveGlobalSettings(const json&) override;
 
  private:
   using Clock = std::chrono::steady_clock;
@@ -81,6 +85,7 @@ class AudioSwitcherStreamDeckPlugin : public ESDBasePlugin {
     uint64_t id {};
     std::string target;
     std::string previous;
+    std::string pairedInput;
     std::string targetName;
     Clock::time_point start;
     unsigned ticks {};
@@ -105,6 +110,11 @@ class AudioSwitcherStreamDeckPlugin : public ESDBasePlugin {
     std::string secondaryID;
     std::vector<std::string> cycleIDs;
     std::optional<PendingSwitch> pending;
+    std::string dialSelection;
+    AudioDeviceList dialDevices;
+    bool IsDial() const {
+      return action == "com.fredemmott.audiooutputswitch.volume";
+    }
   };
 
   std::map<std::string, Button> mButtons;
@@ -117,6 +127,12 @@ class AudioSwitcherStreamDeckPlugin : public ESDBasePlugin {
   DefaultChangeCallbackHandle mDefaultChangeCallback;
   AudioDevicePlugEventCallbackHandle mPlugEventCallback;
 
+  json mIcons = json::object();
+  std::unique_ptr<asio::steady_timer> mDialTimer;
+  void ScheduleDialRefresh();
+  void DisplayDial(const Button&, const std::string& active);
+  void ActivateDial(const std::string& context, bool touch);
+  std::string DeviceIcon(const std::string& id) const;
   void EnsureInitialized();
   void PostToPluginThread(std::function<void()> fun);
 
@@ -137,7 +153,8 @@ class AudioSwitcherStreamDeckPlugin : public ESDBasePlugin {
     Button& button,
     const std::string& target,
     const std::string& previous,
-    const std::string& targetName);
+    const std::string& targetName,
+    const std::string& pairedInput = {});
   void ScheduleSwitchTick(const std::string& context, uint64_t switchID);
   void OnSwitchTick(const std::string& context, uint64_t switchID);
   void FinishSwitch(Button& button, bool timedOut);

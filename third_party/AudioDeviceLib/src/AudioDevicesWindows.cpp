@@ -335,7 +335,9 @@ result<void> MuteAudioDevice(const std::string& deviceID) {
   if (!volume) {
     return {unexpect, volume.error()};
   }
-  (*volume)->SetMute(true, nullptr);
+  if (FAILED((*volume)->SetMute(true, nullptr))) {
+    return {unexpect, Error::DEVICE_NOT_AVAILABLE};
+  }
   return {};
 }
 
@@ -344,7 +346,9 @@ result<void> UnmuteAudioDevice(const std::string& deviceID) {
   if (!volume) {
     return {unexpect, volume.error()};
   }
-  (*volume)->SetMute(false, nullptr);
+  if (FAILED((*volume)->SetMute(false, nullptr))) {
+    return {unexpect, Error::DEVICE_NOT_AVAILABLE};
+  }
   return {};
 }
 
@@ -376,17 +380,21 @@ result<Volume> GetDeviceVolume(const std::string& deviceID) {
   UINT stepCount;
   FLOAT volumeDecibels;
   FLOAT volumeScalar;
-  (*volume)->GetMute(&muted);
-  (*volume)->GetVolumeStepInfo(&currentStep, &stepCount);
-  (*volume)->GetMasterVolumeLevel(&volumeDecibels);
-  (*volume)->GetMasterVolumeLevelScalar(&volumeScalar);
+  if (FAILED((*volume)->GetMute(&muted))
+      || FAILED((*volume)->GetMasterVolumeLevelScalar(&volumeScalar))) {
+    return {unexpect, Error::DEVICE_NOT_AVAILABLE};
+  }
 
   Volume ret {
     .isMuted = static_cast<bool>(muted),
     .volumeScalar = volumeScalar,
-    .volumeDecibels = volumeDecibels,
-    .volumeStep = currentStep,
   };
+  if (SUCCEEDED((*volume)->GetVolumeStepInfo(&currentStep, &stepCount))) {
+    ret.volumeStep = currentStep;
+  }
+  if (SUCCEEDED((*volume)->GetMasterVolumeLevel(&volumeDecibels))) {
+    ret.volumeDecibels = volumeDecibels;
+  }
 
   return ret;
 }
@@ -397,8 +405,9 @@ result<void> SetDeviceVolumeScalar(const std::string& deviceID, float value) {
     return {unexpect, aev.error()};
   }
 
-  if ((*aev)->SetMasterVolumeLevelScalar(value, nullptr) == E_INVALIDARG) {
-    return {unexpect, Error::OUT_OF_RANGE};
+  const auto status = (*aev)->SetMasterVolumeLevelScalar(value, nullptr);
+  if (FAILED(status)) {
+    return {unexpect, status == E_INVALIDARG ? Error::OUT_OF_RANGE : Error::DEVICE_NOT_AVAILABLE};
   }
 
   return {};

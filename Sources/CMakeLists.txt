@@ -6,6 +6,7 @@ set(
   AudioSwitcherStreamDeckPlugin.cpp
   ButtonSettings.cpp
   DeviceMatching.cpp
+  VolumeDial.cpp
   main.cpp
 )
 

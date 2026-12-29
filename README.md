@@ -4,13 +4,28 @@ Choose an input or output device with a Stream Deck key. On Windows, select **De
 
 - **Set Audio Device** selects one device. With All selected, the key shows active only when both roles match.
 - **Toggle Audio Device** switches between two devices based on the current system default.
-- **Cycle Audio Devices** steps through an ordered list and skips unavailable devices. Select a device and click **Add**. Use **↑** to reorder the list, **×** to remove a device and **Icon** to assign a PNG, JPEG or WebP image. The key shows the current device's position when it has no icon. Input and output lists are saved separately.
+- **Cycle Audio Devices** steps through an ordered list and skips unavailable devices. Select a device and click **Add**. Use **↑** to reorder the list, **×** to remove a device and **Icon** to assign a PNG, JPEG or WebP image. The key shows the current device's position when it has no icon. Give each entry a title or pair an output with a microphone. A missing paired microphone stops the switch and shows an alert. Input and output lists are saved separately.
+- **Audio Device Volume** on Stream Deck+ follows the current device. Turn to adjust volume by 1–10% per step. Press to mute or unmute. Tap the screen to browse connected devices, turn to select one, and tap or press to switch. Hardware without a master volume control can still be selected.
+- **Shared device icons** on Windows and macOS apply across keys and dials. A Cycle entry's own icon takes priority.
 
 ## Installation
 
-Open this repository's **Releases** page and download the file ending in `.streamDeckPlugin` from the latest release. Double-click the file and follow Stream Deck's prompts. The source archives do not contain the installer.
+For Windows and macOS, download [com.fredemmott.audiooutputswitch.streamDeckPlugin](https://github.com/idontwantfame/StreamDeck-AudioSwitcher/releases/latest/download/com.fredemmott.audiooutputswitch.streamDeckPlugin) from the latest release. Double-click the file and follow Stream Deck's prompts. The source archives do not contain the installer.
 
 The combined release targets Stream Deck 6.4 or later on Windows 10+ x64 and macOS 13.3+ (Intel and Apple silicon). These community builds lack publisher signing and Apple notarization. **Back up your Stream Deck profiles before installing.** This fork retains the original plugin and action UUIDs, so it upgrades an existing Audio Switcher installation in place.
+
+### Linux with OpenDeck
+
+Download **AudioSwitcher-OpenDeck-Linux.streamDeckPlugin** from [Releases](https://github.com/idontwantfame/StreamDeck-AudioSwitcher/releases). This build uses Python 3 and `pactl` with PipeWire's PulseAudio compatibility service or PulseAudio. Close OpenDeck before installing.
+
+```sh
+unzip AudioSwitcher-OpenDeck-Linux.streamDeckPlugin
+sh com.fredemmott.audiooutputswitch.sdPlugin/install-linux.sh
+```
+
+The installer detects existing OpenDeck and Flatpak plugin directories. Pass a custom plugins directory as the first argument if needed. If installed via OpenDeck's file picker, run the script in the installed plugin folder to restore execute permissions.
+
+Set, Toggle and Cycle support inputs and outputs. On a Set key, enable **Cycle ports when already active** to step through available ports on a sound card. Switching also moves streams from the previous default. The Linux build omits the Stream Deck+ dial and shared icons. Cycle entries can still have individual icons and titles.
 
 ## Device recovery
 
@@ -22,11 +37,11 @@ The diagnostic log is `com.fredemmott.audiooutputswitch.log` in `%APPDATA%\Elgat
 
 ## GitHub builds and releases
 
-The [build workflow](.github/workflows/ci.yml) runs on pushes, pull requests and manual runs. Enable Actions in your fork and use **Actions → Build Audio Switcher → Run workflow** for a test build. Download the **AudioSwitcher** artifact and extract its ZIP to get the installer.
+The [build workflow](.github/workflows/ci.yml) runs on pushes, pull requests and manual runs. Enable Actions in your fork and use **Actions → Build Audio Switcher → Run workflow** for a test build. Extract the ZIP from **AudioSwitcher** for Windows/macOS or **OpenDeck** for Linux.
 
-For a public release, set the three-part version in `CMakeLists.txt`, then push a matching tag such as `v3.4.0`. GitHub supplies the fourth version component from the workflow run number. After both builds, tests and Elgato packaging pass, the workflow publishes the installer directly on GitHub Releases. Tags containing a hyphen produce prereleases. Only the release job requests write access.
+For a public release, set the three-part version in `CMakeLists.txt`, then push a matching tag such as `v3.5.0`. GitHub supplies the fourth version component from the workflow run number. After the builds, tests and packaging checks pass, the workflow publishes both installers directly on GitHub Releases. Tags containing a hyphen produce prereleases. Only the release job requests write access.
 
-Local packages contain only the platform where they were built.
+Local CMake packages contain only the host platform. Build the separate OpenDeck archive with `python3 scripts/package-opendeck.py` and run its tests with `python3 -B tests/test_opendeck.py`.
 
 # Build From Source
 
@@ -125,6 +140,8 @@ cmake -E chdir build/stage cmake -E tar cf "$PWD/dist/com.fredemmott.audiooutput
 ```
 
 ## Credits
+
+The OpenDeck backend and installer are adapted from [Beciu's Linux PR](https://github.com/Medivis/StreamDeck-AudioSwitcher/pull/1). Port cycling is inspired by [djismgaming](https://github.com/djismgaming/Linux-StreamDeck-AudioSwitcherPlus), device titles by [DannAberHardt](https://github.com/DannAberHardt/StreamDeck-Audio_Switcher_Plus), and paired switching, dial event handling and shared icons by [Morgan Scruggs](https://github.com/morganscruggs/StreamDeck-Audio_Switcher_Plus). The SDK patch includes Morgan Scruggs' MIT-licensed dial event changes.
 
 Based on [Fred Emmott's Audio Switcher](https://github.com/fredemmott/StreamDeck-AudioSwitcher) and [Medivis 3.3.0](https://github.com/Medivis/StreamDeck-AudioSwitcher/commit/b57a23e). Windows enumeration checks draw on [gomeng-dev's reliability fixes](https://github.com/gomeng-dev/StreamDeck-AudioSwitcher/commit/656e69e). Thanks to EreTIk for documenting the COM interface and LordValgor for the original plugin idea.
 
