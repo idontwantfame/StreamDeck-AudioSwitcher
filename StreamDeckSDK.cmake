@@ -6,6 +6,7 @@ FetchContent_Declare(
   GIT_TAG 2652cbddee10bea56f19484ddd074c26e9f179de
   # The SDK has no submodules; skipping the step avoids needing a POSIX shell
   GIT_SUBMODULES ""
+  PATCH_COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/cmake/PatchStreamDeckSDK.cmake"
   DOWNLOAD_EXTRACT_TIMESTAMP ON
 )
 
