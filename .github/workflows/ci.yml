@@ -46,12 +46,13 @@ jobs:
       - name: Build and test Windows x64
         run: ./scripts/build-windows-msvc.ps1
       - name: Validate and package Windows
-        shell: bash
         run: |
-          mkdir packaged
-          npx --yes @elgato/cli@1.10.8 pack "build/stage/$PLUGIN" --output packaged
-          mv packaged/*.streamDeckPlugin packaged/AudioSwitcher-Windows-x64.streamDeckPlugin
-          unzip -t packaged/*.streamDeckPlugin
+          New-Item -ItemType Directory packaged
+          npx.cmd --yes "@elgato/cli@1.10.8" pack "build/stage/$env:PLUGIN" --output packaged
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Rename-Item packaged/*.streamDeckPlugin AudioSwitcher-Windows-x64.streamDeckPlugin
+      - name: Check Windows archive
+        run: python -m zipfile -t packaged/AudioSwitcher-Windows-x64.streamDeckPlugin
       - uses: actions/upload-artifact@v7
         with:
           name: Windows
