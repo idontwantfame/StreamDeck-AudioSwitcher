@@ -7,6 +7,7 @@ on:
 permissions:
   actions: write
   checks: read
+  contents: read
 
 jobs:
   retry:
@@ -21,6 +22,7 @@ jobs:
       - name: Retry only if GitHub failed to assign a hosted Mac
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
@@ -29,6 +31,12 @@ jobs:
             .jobs[] | select(.name == "macOS Intel and Apple silicon build, tests and installer"
               and .conclusion == "cancelled" and (.steps | length) == 0) | .id')
           if [[ -z "$job" ]]; then exit 0; fi
+          # A separate packaging run may already have completed this release.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
+              grep -Fxq AudioSwitcher-macOS-Universal.streamDeckPlugin; then
+            echo "The macOS installer is already published."
+            exit 0
+          fi
           annotations=$(gh api "$api/check-runs/$job/annotations")
           if jq -e 'any(.[]; .message | contains("not acquired by Runner of type hosted"))' <<< "$annotations"; then
             gh api --method POST "$api/actions/jobs/$job/rerun"
