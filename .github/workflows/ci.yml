@@ -59,7 +59,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Build and test for Apple silicon and Intel
+      - name: Build for Apple silicon and Intel
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
             "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
@@ -76,10 +76,16 @@ jobs:
           PYTHON
             exit 1
           fi
-          ctest --test-dir build --output-on-failure --no-tests=error -R '^device-matching$'
+      - name: Test device selection on macOS
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^device-matching$'
+      - name: Stage installer and check both architectures
+        run: |
           cmake --install build
-          lipo -verify_arch arm64 x86_64 "stage/$PLUGIN/sdaudioswitch"
+          lipo "stage/$PLUGIN/sdaudioswitch" -verify_arch arm64 x86_64
+      - name: Apply and verify ad hoc signature
+        run: |
           codesign --force --sign - "stage/$PLUGIN/sdaudioswitch"
+          codesign --verify --strict "stage/$PLUGIN/sdaudioswitch"
       - uses: actions/download-artifact@v8
         with:
           name: windows-binary
