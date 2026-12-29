@@ -34,23 +34,32 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows x64 build and tests
+    name: Windows x64 build, tests and installer
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
       - name: Build and test Windows x64
         run: ./scripts/build-windows-msvc.ps1
+      - name: Validate and package Windows
+        shell: bash
+        run: |
+          mkdir packaged
+          npx --yes @elgato/cli@1.10.8 pack "build/stage/$PLUGIN" --output packaged
+          mv packaged/*.streamDeckPlugin packaged/AudioSwitcher-Windows-x64.streamDeckPlugin
+          unzip -t packaged/*.streamDeckPlugin
       - uses: actions/upload-artifact@v7
         with:
-          name: windows-binary
-          path: build/stage/${{ env.PLUGIN }}/sdaudioswitch.exe
+          name: Windows
+          path: packaged/*.streamDeckPlugin
           if-no-files-found: error
 
-  package:
-    name: macOS Intel and Apple silicon build, tests and combined installer
-    needs: windows
+  macos:
+    name: macOS Intel and Apple silicon build, tests and installer
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6
@@ -64,7 +73,7 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
             "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 \
-            -DCOMBINED_PLUGIN=ON -DCMAKE_INSTALL_PREFIX="$PWD/stage/$PLUGIN"
+            -DCMAKE_INSTALL_PREFIX="$PWD/stage/$PLUGIN"
           set -o pipefail
           if ! cmake --build build --parallel 3 2>&1 | tee "$RUNNER_TEMP/build.log"; then
             python3 - "$RUNNER_TEMP/build.log" <<'PYTHON'
@@ -86,43 +95,41 @@ jobs:
         run: |
           codesign --force --sign - "stage/$PLUGIN/sdaudioswitch"
           codesign --verify --strict "stage/$PLUGIN/sdaudioswitch"
-      - uses: actions/download-artifact@v8
-        with:
-          name: windows-binary
-          path: stage/${{ env.PLUGIN }}
-      - name: Validate and package both platforms
+      - name: Validate and package macOS
         run: |
           mkdir dist
           npx --yes @elgato/cli@1.10.8 pack "stage/$PLUGIN" --output dist
+          mv dist/*.streamDeckPlugin dist/AudioSwitcher-macOS-Universal.streamDeckPlugin
           unzip -t dist/*.streamDeckPlugin
       - uses: actions/upload-artifact@v7
         with:
-          name: AudioSwitcher
+          name: macOS
           path: dist/*.streamDeckPlugin
           if-no-files-found: error
 
-  release:
+  publish-opendeck:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [package, opendeck]
-    runs-on: ubuntu-latest
+    needs: opendeck
     permissions:
       contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: AudioSwitcher
-          path: dist
-      - uses: actions/download-artifact@v8
-        with:
-          name: OpenDeck
-          path: dist
-      - name: Publish installer on GitHub Releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          flags=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" dist/*.streamDeckPlugin \
-            --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" \
-            --title "Audio Switcher $GITHUB_REF_NAME" \
-            --notes "On Windows x64 and macOS 13.3+ (Intel or Apple silicon), double-click com.fredemmott.audiooutputswitch.streamDeckPlugin with Stream Deck 6.4 or newer. On Linux, use AudioSwitcher-OpenDeck-Linux.streamDeckPlugin with OpenDeck, Python 3 and pactl. See the README for installation help. Back up your profiles before upgrading."
+    uses: ./.github/workflows/publish.yml
+    with:
+      artifact: OpenDeck
+
+  publish-windows:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      artifact: Windows
+
+  publish-macos:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: macos
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      artifact: macOS

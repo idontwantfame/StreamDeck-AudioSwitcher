@@ -1,0 +1,39 @@
+name: Publish a platform installer
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        required: true
+        type: string
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact }}
+          path: dist
+      - name: Publish installer on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          version=$(unzip -p dist/*.streamDeckPlugin '*/manifest.json' | jq -r .Version)
+          if [[ "${tag%%-*}" != "v${version%.*}" ]]; then
+            echo "::error::Tag $tag does not match installer version $version"
+            exit 1
+          fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            flags=()
+            if [[ "$tag" == *-* ]]; then flags+=(--prerelease); fi
+            # Another platform may finish and create the release at the same time.
+            gh release create "$tag" --verify-tag "${flags[@]}" \
+              --title "Audio Switcher $tag" \
+              --notes "Installers appear as each platform passes its checks. Back up your profiles first. On Windows x64 or macOS 13.3+ (Intel or Apple silicon), double-click the matching installer with Stream Deck 6.4 or newer. For Linux, see the OpenDeck instructions in the README." \
+              || gh release view "$tag" >/dev/null
+          fi
+          gh release upload "$tag" dist/*.streamDeckPlugin --clobber

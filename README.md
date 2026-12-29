@@ -10,9 +10,12 @@ Choose an input or output device with a Stream Deck key. On Windows, select **De
 
 ## Installation
 
-For Windows and macOS, download [com.fredemmott.audiooutputswitch.streamDeckPlugin](https://github.com/idontwantfame/StreamDeck-AudioSwitcher/releases/latest/download/com.fredemmott.audiooutputswitch.streamDeckPlugin) from the latest release. Double-click the file and follow Stream Deck's prompts. The source archives do not contain the installer.
+Choose your installer from the [latest release](https://github.com/idontwantfame/StreamDeck-AudioSwitcher/releases/latest) and double-click it with Stream Deck 6.4 or later.
 
-The combined release targets Stream Deck 6.4 or later on Windows 10+ x64 and macOS 13.3+ (Intel and Apple silicon). These community builds lack publisher signing and Apple notarization. **Back up your Stream Deck profiles before installing.** This fork retains the original plugin and action UUIDs, so it upgrades an existing Audio Switcher installation in place.
+- **Windows 10+ x64** uses `AudioSwitcher-Windows-x64.streamDeckPlugin`.
+- **macOS 13.3+** uses `AudioSwitcher-macOS-Universal.streamDeckPlugin` on Intel and Apple silicon. It may appear later if GitHub is waiting for a Mac runner.
+
+These community builds lack publisher signing and Apple notarization. **Back up your Stream Deck profiles before installing.** This fork retains the original plugin and action UUIDs, so it upgrades an existing Audio Switcher installation in place.
 
 ### Linux with OpenDeck
 
@@ -37,9 +40,11 @@ The diagnostic log is `com.fredemmott.audiooutputswitch.log` in `%APPDATA%\Elgat
 
 ## GitHub builds and releases
 
-The [build workflow](.github/workflows/ci.yml) runs on pushes, pull requests and manual runs. Enable Actions in your fork and use **Actions → Build Audio Switcher → Run workflow** for a test build. Extract the ZIP from **AudioSwitcher** for Windows/macOS or **OpenDeck** for Linux.
+The [build workflow](.github/workflows/ci.yml) runs on pushes, pull requests and manual runs. Enable Actions in your fork and use **Actions → Build Audio Switcher → Run workflow** for a test build. Extract the ZIP from **Windows**, **macOS** or **OpenDeck**.
 
-For a public release, set the three-part version in `CMakeLists.txt`, then push a matching tag such as `v3.5.0`. GitHub supplies the fourth version component from the workflow run number. After the builds, tests and packaging checks pass, the workflow publishes both installers directly on GitHub Releases. Tags containing a hyphen produce prereleases. Only the release job requests write access.
+For a public release, set the three-part version in `CMakeLists.txt`, then push a matching tag such as `v3.4.0`. GitHub supplies the fourth version component from the workflow run number. Each platform publishes its installer as soon as its own checks pass. Tags containing a hyphen produce prereleases.
+
+If GitHub cancels a tagged build because no Mac runner picked up the job, [the retry workflow](.github/workflows/retry-macos.yml) requests another attempt for macOS and its publication job, up to 20 attempts in total. For a manual retry, open the original run and re-run the macOS job.
 
 Local CMake packages contain only the host platform. Build the separate OpenDeck archive with `python3 scripts/package-opendeck.py` and run its tests with `python3 -B tests/test_opendeck.py`.
 
